@@ -14,6 +14,27 @@ import { loadMnemonic, saveMnemonic } from './wallet-store.js';
 import { logger } from './logger.js';
 import { GhostServerClient } from './server-client.js';
 import * as readline from 'node:readline';
+import { randomBytes } from 'node:crypto';
+
+// ─── Contract integration (ghost-contract ↔ ghost-cli) ───────────
+import {
+  configureProviders,
+  deploy,
+  joinContract,
+  getLedgerState,
+  ghostDeposit,
+  ghostWithdraw,
+  ghostSubmitLend,
+  ghostSubmitBorrow,
+  ghostRevealLend,
+  ghostRevealBorrow,
+  ghostSettle,
+  ghostRepay,
+  ghostAdvancePhase,
+  setLogger as setApiLogger,
+} from './api.js';
+import { computeCommitment } from '@ghost/ghost-contract';
+import type { GhostProviders, DeployedGhostContract } from './common-types.js';
 
 const config = new LocalConfig();
 setLogger(logger as any);
@@ -29,11 +50,11 @@ const ask = (q: string) => new Promise<string>((r) => rl.question(q, r));
 const notifiedLoans = new Set<string>();
 
 async function getMnemonic(): Promise<string> {
-  const stored = await loadMnemonic();
-  if (stored) {
-    logger.info('found saved mnemonic');
-    return stored;
-  }
+  // const stored = await loadMnemonic();
+  // if (stored) {
+  //   logger.info('found saved mnemonic');
+  //   return stored;
+  // }
 
   console.log('\n═══ Wallet Setup ═══');
   console.log('Enter your 24-word mnemonic phrase (words separated by spaces):');
@@ -43,8 +64,8 @@ async function getMnemonic(): Promise<string> {
   // Validate via mnemonicToSeed (throws if invalid)
   await mnemonicToSeed(mnemonic);
 
-  await saveMnemonic(mnemonic);
-  logger.info('mnemonic saved to ~/.ghost/wallet.json');
+  // await saveMnemonic(mnemonic);
+  // logger.info('mnemonic saved to ~/.ghost/wallet.json');
   return mnemonic;
 }
 
@@ -273,6 +294,106 @@ async function handleFundWallet(walletContext: WalletContext) {
     logger.success('wallet funded');
   } catch (e: any) {
     logger.error(`funding failed: ${e.message}`);
+  }
+}
+
+// ─── On-chain contract flow (sealed-bid auction) ─────────────────
+//
+// Full lifecycle using the GHOST Compact contract circuits.
+// Will replace the off-chain server flow once SDK v1/v4 mismatch
+// is resolved. Demonstrates all 9 circuits end-to-end.
+
+async function contractLendingFlow(walletContext: WalletContext) {
+  setApiLogger(logger as any);
+  const providers = await configureProviders(walletContext, config);
+
+  // 1. Deploy contract (operator = this wallet)
+  const adminKey = new Uint8Array(walletContext.unshieldedKeystore.getPublicKey());
+  const contract = await deploy(providers, adminKey);
+  const addr = contract.deployTxData.public.contractAddress;
+  logger.info({ addr }, 'ghost contract deployed');
+
+  // 2. Deposit NIGHT into contract balance
+  const ownerKey = adminKey;
+  const depositAmount = 10_000_000_000n; // 10k NIGHT
+  await ghostDeposit(contract, ownerKey, depositAmount);
+
+  // 3. Submit sealed lend bid (commitment only — rate hidden on-chain)
+  const lendAmount = 1_000_000_000n;
+  const lendRate = 500n; // 5% in bps
+  const nonce = new Uint8Array(randomBytes(32));
+  const commitment = computeCommitment(lendAmount, lendRate, nonce, ownerKey);
+  await ghostSubmitLend(contract, commitment);
+
+  // 4. Operator advances phase: bidding → reveal
+  await ghostAdvancePhase(contract, ownerKey);
+
+  // 5. Reveal lend bid (ZK proof verifies balance >= amount)
+  await ghostRevealLend(contract, commitment, ownerKey, lendAmount, lendRate);
+
+  // 6. Operator advances phase: reveal → clearing
+  await ghostAdvancePhase(contract, ownerKey);
+
+  // 7. Read contract ledger state
+  const ledgerState = await getLedgerState(providers, addr);
+  if (ledgerState) {
+    logger.info({
+      phase: ledgerState.phase,
+      epoch: ledgerState.epoch_num,
+      lendCount: ledgerState.lend_count,
+      borrowCount: ledgerState.borrow_count,
+      totalDeposits: ledgerState.total_deposits,
+    }, 'contract ledger state');
+  }
+
+  // 8. Settle matched pair (operator calls with clearing rate)
+  const lendSlot = 0n;
+  const borrowSlot = 0n;
+  const clearingRate = 650n; // midpoint rate in bps
+  await ghostSettle(contract, clearingRate, lendSlot, borrowSlot, lendAmount);
+
+  // 9. Borrower repays loan (principal + interest)
+  const loanId = 0n;
+  const totalDue = lendAmount + (lendAmount * clearingRate / 10000n);
+  await ghostRepay(contract, loanId, ownerKey, totalDue);
+
+  // 10. Withdraw remaining balance from contract
+  await ghostWithdraw(contract, ownerKey, depositAmount - lendAmount);
+
+  logger.info('contract lending flow complete');
+}
+
+async function contractBorrowFlow(walletContext: WalletContext, contractAddress: string) {
+  setApiLogger(logger as any);
+  const providers = await configureProviders(walletContext, config);
+
+  // Join existing contract
+  const contract = await joinContract(providers, contractAddress);
+  const ownerKey = new Uint8Array(walletContext.unshieldedKeystore.getPublicKey());
+
+  // Deposit collateral into contract
+  const collateral = 1_500_000_000n; // 1.5x the borrow amount
+  await ghostDeposit(contract, ownerKey, collateral);
+
+  // Submit sealed borrow bid
+  const borrowAmount = 1_000_000_000n;
+  const maxRate = 800n; // 8% max rate in bps
+  const nonce = new Uint8Array(randomBytes(32));
+  const commitment = computeCommitment(borrowAmount, maxRate, nonce, ownerKey);
+  await ghostSubmitBorrow(contract, commitment);
+
+  // Reveal borrow bid (ZK proof verifies collateral >= 150% of amount)
+  // Phase must be in reveal (1) — operator calls advance_phase first
+  await ghostRevealBorrow(contract, commitment, ownerKey, borrowAmount, maxRate, collateral);
+
+  // Read contract state to verify bid recorded
+  const ledgerState = await getLedgerState(providers, contractAddress);
+  if (ledgerState) {
+    logger.info({
+      borrowCount: ledgerState.borrow_count,
+      totalDeposits: ledgerState.total_deposits,
+      totalLocked: ledgerState.total_locked,
+    }, 'contract state after borrow reveal');
   }
 }
 

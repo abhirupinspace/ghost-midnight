@@ -1,156 +1,212 @@
 # GHOST CLI Wallet
 
-Mnemonic-based CLI wallet for GHOST Finance on Midnight Network.
+Mnemonic-based CLI wallet for GHOST Finance on Midnight Network. Supports peer-to-peer lending/borrowing via an off-chain matching server with on-chain settlement.
 
-## Features
+## Prerequisites
 
-✅ **Wallet Management**
-- Mnemonic phrase (24 words) storage in `~/.ghost/wallet.json`
-- Automatic wallet creation from seed
-- HD key derivation (BIP-44)
+- **Node.js** >= 22
+- **Docker** and **Docker Compose** v2
+- **midnight-local-dev** repo (sibling directory) for localnet
+- **ghost-server** running on `localhost:8080`
 
-✅ **Operations**
-- **Send** - Transfer NIGHT tokens (unshielded)
-- **Receive** - Display your wallet address
-- **Fund Wallet** - Get tokens from genesis (localnet only)
-- **Lend** - Submit lending bids (stub - needs contract deployment)
-- **Borrow** - Submit borrow bids (stub - needs contract deployment)
+## 1. Start Localnet
 
-✅ **Wallet Info Display**
-- Unshielded address (Bech32m format)
-- Balances (shielded/unshielded/dust)
-- Network endpoint
+```bash
+cd ../../../midnight-local-dev
+docker compose -f standalone.yml up -d
+```
 
-## Setup
+Wait ~30s, then verify:
 
-### Prerequisites
+```bash
+curl -sf http://127.0.0.1:9944/health && echo "node ok"
+curl -sf http://127.0.0.1:8087/api/v3/graphql \
+  -H 'content-type: application/json' \
+  -d '{"query":"{__typename}"}' && echo " indexer ok"
+```
 
-1. **Midnight localnet running** (from midnight-local-dev)
-2. **Node.js** v20+
+Services:
 
-### Installation
+| Service      | Port |
+|--------------|------|
+| Node         | 9944 |
+| Indexer      | 8087 |
+| Proof Server | 6300 |
+
+## 2. Fund Wallets (NIGHT + DUST)
+
+Two wallets are needed: one lender, one borrower. Each needs NIGHT tokens and DUST (for tx fees).
+
+Edit `midnight-local-dev/accounts.json` with your wallet mnemonics:
+
+```json
+{
+  "accounts": [
+    { "name": "Lender",   "mnemonic": "<24-word mnemonic>" },
+    { "name": "Borrower", "mnemonic": "<24-word mnemonic>" }
+  ]
+}
+```
+
+Then run the funding script:
+
+```bash
+cd ../../../midnight-local-dev
+node --experimental-specifier-resolution=node --loader ts-node/esm fund-ghost.ts
+```
+
+This transfers 50,000 NIGHT from the genesis wallet and registers DUST generation for each account (~2 min total). Wait for `All 2 accounts funded with NIGHT + DUST`.
+
+## 3. Start Ghost Server
+
+```bash
+cd ../ghost-server
+npm start
+```
+
+Verify: `curl -s http://localhost:8080/health` should return `{"ok":true, ...}`.
+
+## 4. Start Ghost CLI
+
+### Terminal A — Lender
 
 ```bash
 cd ghost-cli
 npm install
+npm start
 ```
 
-### Build
+Paste the lender's 24-word mnemonic when prompted. The CLI syncs, verifies funds, registers DUST, then shows the main menu.
+
+### Terminal B — Borrower
+
+A second CLI instance needs its own wallet storage. Override `HOME` so the saved mnemonic doesn't collide:
 
 ```bash
-npm run build
+HOME=/tmp/ghost-wallet2 npm start
 ```
 
-## Usage
+Paste the borrower's mnemonic. Wait until the menu appears.
 
-### Test Wallet (No Mnemonic Prompt)
+> **Important**: start Terminal B only AFTER Terminal A reaches the menu. Running both simultaneously can cause proof-server contention.
 
-Quick test with hardcoded Alice mnemonic:
+## 5. Demo: Lend/Borrow/Settle
 
-```bash
-node dist/test-wallet.js
-```
-
-### Full CLI (Interactive)
-
-Run the full wallet CLI with mnemonic prompt:
-
-```bash
-node dist/index.js
-```
-
-**First Run:**
-- Enter your 24-word mnemonic phrase
-- Phrase is saved to `~/.ghost/wallet.json`
-
-**Subsequent Runs:**
-- Auto-loads saved mnemonic
-- No re-entry needed
-
-### Menu Options
+### Submit a Lend Intent (Terminal A)
 
 ```
-1. Lend          - Submit lending bid (requires contract)
-2. Borrow        - Submit borrow bid (requires contract)
-3. Send          - Transfer NIGHT tokens
-4. Receive       - Show your address
-5. Fund Wallet   - Get tokens from genesis (localnet only)
-6. Refresh       - Update wallet info display
+Choice: 1
+Lend amount (microNIGHT): 1000000000
+Min rate (basis points):  500
+```
+
+### Submit a Borrow Intent (Terminal B)
+
+```
+Choice: 2
+Borrow amount (microNIGHT): 1000000000
+Max rate (basis points):    800
+Collateral (microNIGHT):    1500000000
+```
+
+Since `rMax (800) >= rMin (500)`, the server matches the intents within ~5 seconds. Both CLIs log a match notification.
+
+### Settle the Loan (Terminal A)
+
+The lender settles by transferring the principal on-chain:
+
+```
+Choice: 5
+Pick loan # (or 0 to cancel): 1
+```
+
+### Verify
+
+```
+Terminal A → 9   (refresh: balance decreased by ~1000 NIGHT + fees)
+Terminal B → 9   (refresh: balance increased by 1000 NIGHT)
+Terminal A → 4   (my loans: shows loan as "active")
+Terminal B → 4   (my loans: shows loan as "active")
+Terminal A → 3   (list all: 0 open intents, 1 active loan)
+```
+
+## Menu Reference
+
+```
+1. Lend Intent           Submit a lending offer
+2. Borrow Intent         Submit a borrow request
+3. List All Intents      View open intents and loans
+4. My Loans              View loans involving your address
+5. Settle Loan (lender)  Transfer principal to borrower on-chain
+6. Send (raw)            Direct unshielded NIGHT transfer
+7. Receive               Show your wallet address
+8. Fund Wallet           Pull NIGHT from genesis (localnet only)
+9. Refresh Wallet Info   Re-display balances
 0. Exit
+```
+
+## Full Reset
+
+To start completely fresh (e.g. before a demo recording):
+
+```bash
+# 1. Stop all CLIs and ghost-server (Ctrl+C)
+
+# 2. Reset the chain
+cd ../../../midnight-local-dev
+docker compose -f standalone.yml down
+docker compose -f standalone.yml up -d
+# wait ~30s for healthy
+
+# 3. Re-fund wallets
+node --experimental-specifier-resolution=node --loader ts-node/esm fund-ghost.ts
+
+# 4. Clear application state
+rm -f ../ghost-midnight/ghost-server/data/ghost-data.json
+rm -f ~/.ghost/wallet.json /tmp/ghost-wallet2/.ghost/wallet.json
+
+# 5. Restart ghost-server, then both CLIs
 ```
 
 ## Configuration
 
-Edit `src/config.ts` for network endpoints:
+Network endpoints in `src/config.ts`:
 
 ```typescript
-export class LocalConfig implements Config {
-  readonly indexer = 'http://127.0.0.1:8088/api/v3/graphql';
-  readonly indexerWS = 'ws://127.0.0.1:8088/api/v3/graphql/ws';
-  readonly node = 'http://127.0.0.1:9944';
-  readonly proofServer = 'http://127.0.0.1:6300';
-}
+indexer     = 'http://127.0.0.1:8087/api/v3/graphql';
+indexerWS   = 'ws://127.0.0.1:8087/api/v3/graphql/ws';
+node        = 'http://127.0.0.1:9944';
+proofServer = 'http://127.0.0.1:6300';
+serverUrl   = process.env.GHOST_SERVER_URL ?? 'http://localhost:8080';
 ```
 
 ## Architecture
 
-### Files
-
-- `src/wallet-api.ts` - Core wallet operations (SDK v1)
-- `src/wallet-store.ts` - Mnemonic persistence
-- `src/index.ts` - Main CLI interface
-- `src/test-wallet.ts` - Quick test script
-- `src/config.ts` - Network configuration
-
-### SDK Version
-
-Uses **Midnight SDK v1**:
-- `@midnight-ntwrk/ledger-v7` 7.0.0
-- `@midnight-ntwrk/wallet-sdk-facade` 1.0.0
-- `WalletFacade` constructor pattern (not `.init()`)
-
-## Test Accounts
-
-From `midnight-local-dev/accounts.json`:
-
-**Alice:**
-```
-young popular balance act bean merry green bulk become south tank magnet
-real pride leopard noodle wild hurdle tissue jump city blur spring emerge
-```
-
-**Address:** `mn_addr_undeployed1am8kmkrjqcefgp00jw3uttvd4f5aq8gz8292y67e2pwd9cy8pypqz3jusv`
-
-## Development
-
-### Add New Operation
-
-1. Add function to `src/wallet-api.ts`
-2. Add handler to `src/index.ts`
-3. Add menu option
-
-### Contract Operations
-
-Lend/Borrow stubs exist but need:
-- Contract deployment (currently disabled)
-- Fix ghost contract SDK compatibility
-- Implement circuit calls
-
-See `MIGRATION_NOTES.md` for details.
+| File | Purpose |
+|------|---------|
+| `src/index.ts` | Interactive CLI and menu loop |
+| `src/wallet-api.ts` | Wallet SDK integration (HD derivation, transfers, DUST registration) |
+| `src/wallet-store.ts` | Mnemonic persistence (`~/.ghost/wallet.json`) |
+| `src/server-client.ts` | HTTP client for ghost-server (intents, matching, settlement) |
+| `src/config.ts` | Network endpoint configuration |
+| `src/logger.ts` | Pino logger with custom log levels |
 
 ## Troubleshooting
 
 **"Waiting for sync..." loops forever**
-- Ensure midnight-local-dev is running
-- Check network endpoints in config
+- Localnet not running. Start it with `docker compose -f standalone.yml up -d`.
 
-**"Invalid mnemonic phrase"**
-- Must be exactly 24 words
-- Use BIP39 wordlist
+**"No dust tokens found"**
+- DUST not registered. Re-run `fund-ghost.ts` from `midnight-local-dev`.
 
-**"No funds"**
-- Use "Fund Wallet" option (localnet only)
-- Or transfer from another wallet
+**"Custom error: 139" on transaction submit**
+- Chain ran too long on dev preset. Do a full reset (see above).
+
+**"Transaction got dropped, mempool likely full"**
+- Don't start both CLIs simultaneously. Start lender first, wait for menu, then start borrower.
+
+**Settlement fails but match succeeded**
+- Verify DUST balance via menu option 9. If DUST is 0, re-run funding.
 
 ## License
 

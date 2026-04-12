@@ -1,6 +1,10 @@
 {
   "include": ["src/**/*.ts"],
-  "exclude": ["src/deploy.ts", "src/common-types.ts", "src/api.ts"],
+  "exclude": ["src/deploy.ts"],
+  "ts-node": {
+    "transpileOnly": true,
+    "esm": true
+  },
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
