@@ -14,6 +14,9 @@ Privacy-preserving peer-to-peer lending on Midnight Network. Lenders and borrowe
 | [deploy-preprod/](deploy-preprod/) | Preprod deployment script (SDK 4.x, real proof server) |
 | [client/](client/) | Next.js dashboard (Lace DApp connector) |
 
+<img width="818" height="413" alt="Screenshot 2026-04-09 at 7 24 13 PM" src="https://github.com/user-attachments/assets/574ecc02-6ef1-4855-bce3-12ec1cbf4d88" />
+
+
 ## Prerequisites
 
 - Node.js >= 20
