@@ -59,6 +59,41 @@ export type ImpureCircuits<PS> = {
                 caller_0: Uint8Array): __compactRuntime.CircuitResults<PS, []>;
 }
 
+export type ProvableCircuits<PS> = {
+  deposit(context: __compactRuntime.CircuitContext<PS>,
+          owner_0: Uint8Array,
+          amount_0: bigint): __compactRuntime.CircuitResults<PS, []>;
+  withdraw(context: __compactRuntime.CircuitContext<PS>,
+           owner_0: Uint8Array,
+           amount_0: bigint): __compactRuntime.CircuitResults<PS, []>;
+  submit_lend(context: __compactRuntime.CircuitContext<PS>,
+              commitment_0: Uint8Array): __compactRuntime.CircuitResults<PS, []>;
+  submit_borrow(context: __compactRuntime.CircuitContext<PS>,
+                commitment_0: Uint8Array): __compactRuntime.CircuitResults<PS, []>;
+  reveal_lend(context: __compactRuntime.CircuitContext<PS>,
+              commitment_0: Uint8Array,
+              owner_0: Uint8Array,
+              amount_0: bigint,
+              r_min_0: bigint): __compactRuntime.CircuitResults<PS, []>;
+  reveal_borrow(context: __compactRuntime.CircuitContext<PS>,
+                commitment_0: Uint8Array,
+                owner_0: Uint8Array,
+                amount_0: bigint,
+                r_max_0: bigint,
+                collateral_0: bigint): __compactRuntime.CircuitResults<PS, []>;
+  settle(context: __compactRuntime.CircuitContext<PS>,
+         rate_0: bigint,
+         lend_slot_0: bigint,
+         borrow_slot_0: bigint,
+         match_amount_0: bigint): __compactRuntime.CircuitResults<PS, []>;
+  repay(context: __compactRuntime.CircuitContext<PS>,
+        loan_id_0: bigint,
+        caller_0: Uint8Array,
+        total_due_0: bigint): __compactRuntime.CircuitResults<PS, []>;
+  advance_phase(context: __compactRuntime.CircuitContext<PS>,
+                caller_0: Uint8Array): __compactRuntime.CircuitResults<PS, []>;
+}
+
 export type PureCircuits = {
 }
 
@@ -160,6 +195,7 @@ export declare class Contract<PS = any, W extends Witnesses<PS> = Witnesses<PS>>
   witnesses: W;
   circuits: Circuits<PS>;
   impureCircuits: ImpureCircuits<PS>;
+  provableCircuits: ProvableCircuits<PS>;
   constructor(witnesses: W);
   initialState(context: __compactRuntime.ConstructorContext<PS>,
                admin_0: Uint8Array): __compactRuntime.ConstructorResult<PS>;

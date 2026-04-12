@@ -1,167 +1,144 @@
-# GHOST Finance
+# GHOST Finance on Midnight
 
-Privacy-preserving DeFi lending protocol on Midnight Network. Uses sealed-bid batch auctions for price discovery with zero-knowledge proofs ensuring bids remain confidential until reveal.
+Privacy-preserving peer-to-peer lending on Midnight Network. Lenders and borrowers post intents to an off-chain matching server; matches settle as direct wallet-to-wallet NIGHT transfers via a mnemonic-based CLI wallet.
 
-## Contract Address (Preprod)
+> **Status:** CLI wallet + intent matching loop work end-to-end on localnet. On-chain contract escrow is **going to be implemented in the next milestone**.
 
-```
-TBD - deploy via ghost-cli or ghost-frontend to get address
-```
+## Components
 
-Once deployed, set the address in `ghost-frontend/.env`:
-
-## Architecture
-
-```
-ghost-contract/    Compact smart contract (9 ZK circuits, ~260 lines)
-ghost-cli/         Node.js CLI for contract interaction on localnet
-ghost-frontend/    React frontend with Lace wallet integration
-docs/              Protocol documentation
-```
-
-### Epoch Lifecycle
-
-The protocol runs in 4-phase epochs:
-
-```
-BIDDING -> REVEAL -> CLEARING -> ACTIVE -> (next epoch)
-```
-
-- BIDDING: users submit SHA-256 commitment hashes hiding amount and rate
-- REVEAL: users prove their bids match their commitments
-- CLEARING: operator settles matched pairs at the clearing rate
-- ACTIVE: borrowers repay loans, collateral returned
-
-### Contract Circuits
-
-| Circuit | Phase | Description |
-|---------|-------|-------------|
-| deposit | any | Add funds to protocol |
-| withdraw | any | Remove unlocked funds |
-| submit_lend | BIDDING | Submit sealed lend commitment |
-| submit_borrow | BIDDING | Submit sealed borrow commitment |
-| reveal_lend | REVEAL | Reveal lend bid with proof |
-| reveal_borrow | REVEAL | Reveal borrow bid, verify 150% collateral |
-| settle | CLEARING | Create loan from matched pair |
-| repay | ACTIVE | Repay loan, return collateral |
-| advance_phase | any | Operator-only phase transition |
+| Path | Role |
+|---|---|
+| [ghost-cli/](ghost-cli/) | Mnemonic CLI wallet — sends NIGHT, posts lend/borrow intents, polls matches, settles loans |
+| [ghost-server/](ghost-server/) | Intent matching backend (Hono + JSON store) — clearing-rate auction every 5s |
+| [ghost-contract/](ghost-contract/) | Compact smart contract (lend/borrow/match circuits) — compiled, not yet wired to CLI |
+| [deploy-preprod/](deploy-preprod/) | Preprod deployment script (SDK 4.x, real proof server) |
+| [client/](client/) | Next.js dashboard (Lace DApp connector) |
 
 ## Prerequisites
 
-- Node.js >= 18
-- npm
-- Compact compiler (for contract compilation): `compact compile +0.28.0`
-- Docker (for proof server): `midnightntwrk/proof-server`
-- Lace browser extension with Midnight support enabled
+- Node.js >= 20
+- Docker (for proof server + localnet)
+- A running Midnight localnet (from [../midnight-local-dev/](../midnight-local-dev/))
 
-## Setup
+## Running (localnet)
 
-### 1. Build the contract
+### 1. Start Midnight localnet + proof server
 
 ```bash
-cd ghost-contract
+cd ../midnight-local-dev
+docker compose -f standalone.yml up -d
+```
+
+Brings up:
+- `midnightntwrk/midnight-node:0.21.0` on `:9944`
+- `midnightntwrk/indexer-standalone:3.1.0` on `:8087`
+- `midnightntwrk/proof-server:7.0.0` on `:6300`
+
+Verify: `curl http://localhost:9944/health`.
+
+### 2. Start ghost-server (intent matcher)
+
+```bash
+cd ghost-server
 npm install
-npm run compact    # compile ghost.compact -> managed artifacts
-npm run build      # typescript -> dist/
+npm run dev
 ```
 
-### 2. Run tests
+Listens on `:8080`. Matching engine fires every `EPOCH_MS=5000` — see [ghost-server/README.md](ghost-server/README.md) for endpoints and matching algorithm.
 
-```bash
-cd ghost-contract
-npm test
-```
-
-Tests use an in-memory simulator covering:
-- Deposit and withdraw
-- Phase management
-- Full epoch cycle (commit, reveal, clear, repay)
-- Undercollateralization rejection
-- Rate satisfaction checks
-
-### 3. Start the proof server
-
-```bash
-docker run -p 6300:6300 midnightntwrk/proof-server:8.0.3
-```
-
-### 4. Run the CLI (localnet)
-
-Requires a running Midnight localnet (node on :9944, indexer on :8088).
+### 3. Build + run ghost-cli
 
 ```bash
 cd ghost-cli
 npm install
 npm run build
-npm start
+node dist/index.js
 ```
 
-The CLI uses a hardcoded Alice mnemonic for localnet and provides an interactive menu for all 9 circuit operations.
+First run prompts for a 24-word mnemonic (saved to `~/.ghost/wallet.json`). Subsequent runs auto-load.
 
-### 5. Run the frontend (preprod)
+Test accounts live in [../midnight-local-dev/accounts.json](../midnight-local-dev/accounts.json). Alice's mnemonic:
+```
+young popular balance act bean merry green bulk become south tank magnet
+real pride leopard noodle wild hurdle tissue jump city blur spring emerge
+```
+
+### 4. (Optional) Start the Next.js client
 
 ```bash
-cd ghost-frontend
-npm install
-npm run prepare:zk    # copies ZK artifacts from ghost-contract
-cp .env.example .env  # edit with your contract address
-npm run dev           # starts on http://localhost:3007
+cd client
+bun install
+bun dev
 ```
 
-The frontend connects to Midnight preprod via:
-- Indexer: https://indexer.preprod.midnight.network/api/v4/graphql
-- Node: wss://rpc.preprod.midnight.network
-- Proof server: http://localhost:6300 (local docker)
+Served at `http://localhost:3000`.
 
-### 6. Deploy the contract
+## CLI testing walkthrough
 
-Option A -- via CLI (localnet):
+1. **Start two CLI instances** — one for Alice (lender), one for Bob (borrower). Each uses its own mnemonic.
+2. **Fund wallets from genesis** (menu option 8): only works on localnet.
+3. **Alice posts a lend intent** (option 1): `amount=1000000000 µN`, `rMin=500` bps.
+4. **Bob posts a borrow intent** (option 2): `amount=1000000000 µN`, `rMax=800` bps, `collateral=1500000000 µN`.
+5. **ghost-server matches** on next 5s epoch, emits `Loan { status: 'awaiting-settlement' }`.
+6. **Both CLIs' pollers** (`matchPollMs=5000`) detect the loan — Alice sees the lender prompt.
+7. **Alice settles** (option 5): executes unshielded transfer → posts `/loans/:id/settle` → loan becomes `active`.
+8. **Option 3** lists all intents + loans; **option 4** lists your own.
+
+Direct quick-test without the menu:
 ```bash
-cd ghost-cli
-npm start
-# select deploy from menu
+node dist/test-wallet.js
 ```
+Uses Alice's hardcoded mnemonic, builds wallet, syncs, prints address.
 
-Option B -- via frontend: connect Lace wallet, the SDK handles deployment if no contract address is configured.
+## Preprod deployment
 
-After deployment, copy the contract address and set `VITE_CONTRACT_ADDRESS` in `ghost-frontend/.env`.
+See [deploy-preprod/README.md](deploy-preprod/README.md). Runs its own proof server on `:6301`, uses SDK 4.x, derives a fresh wallet, funds via the preprod faucet, and deploys the ghost contract to `https://rpc.preprod.midnight.network`. Writes `deployment.json`.
 
-## Frontend Pages
+Note: deploy-preprod currently only deploys the contract. The CLI still settles off-chain.
 
-| Page | Purpose |
-|------|---------|
-| Dashboard | Phase indicator, protocol stats, deposit/withdraw |
-| Lend | Submit and reveal sealed lend bids |
-| Borrow | Submit and reveal sealed borrow bids with collateral |
-| Loans | View active loans, repay |
-| Operator | Advance phase, settle matches (requires operator key) |
+## What works
 
-The UI is phase-gated: bid submission only works in BIDDING, reveals only in REVEAL, settlement only in CLEARING, repayment only in ACTIVE.
+- [x] Mnemonic wallet (HD BIP-44, `~/.ghost/wallet.json`)
+- [x] Wallet sync against localnet indexer + node
+- [x] Unshielded NIGHT transfers (send/receive)
+- [x] DUST registration for fees
+- [x] Genesis-funding on localnet
+- [x] Lend/borrow intent submission to ghost-server
+- [x] Clearing-rate matching engine (greedy pairing, no splits)
+- [x] Match polling + lender-driven settlement (wallet-to-wallet transfer)
+- [x] Preprod contract deployment script
+- [x] Next.js client shell
 
-Sealed bid commitments are stored in browser localStorage so users can reveal after page refresh.
+## What's not yet wired (next milestone)
 
-## Tech Stack
+The following are **going to be implemented in the next milestone**:
 
-- Contract: Compact language (Midnight's ZK DSL)
-- CLI: TypeScript, midnight-js SDK, wallet-sdk
-- Frontend: React 18, Vite, TypeScript, Tailwind CSS, Zustand
-- Wallet: Lace via @midnight-ntwrk/dapp-connector-api
-- Proofs: Groth16 SNARKs via Midnight proof server
+- **On-chain escrow via ghost-contract** — CLI currently skips the Compact contract entirely. Lend/borrow circuits exist in [ghost-contract/src/ghost.compact](ghost-contract/) but are not called from the CLI. Current blocker: SDK v1 vs v4 mismatch between ghost-cli and deploy-preprod (see [ghost-cli/MIGRATION_NOTES.md](ghost-cli/MIGRATION_NOTES.md)).
+- **Real settlement txId tracking** — [ghost-cli/src/index.ts:230](ghost-cli/src/index.ts#L230) posts a placeholder `settled_${Date.now()}` instead of the actual on-chain txId.
+- **Partial fills in matching** — ghost-server currently only matches pairs where `lend.amount >= borrow.amount` at `borrow.amount`; no splits.
+- **Collateral locking** — borrower's collateral field is accepted but never actually held.
+- **Next.js client wired to ghost-server** — [client/](client/) is a shell.
+- **Loan repayment / liquidation flows** — no repay or liquidate endpoints.
+- **Preprod end-to-end** — only localnet is tested; preprod only runs the deploy script.
 
-## Network Configuration
+## Troubleshooting
 
-### Localnet (CLI)
+**CLI stuck at "syncing wallet"** — ensure localnet is up and `indexer` is healthy. Ghost-cli points at `http://127.0.0.1:8087` ([ghost-cli/src/config.ts:22](ghost-cli/src/config.ts#L22)).
+
+**Matching never fires** — check ghost-server logs for `matching engine started { epochMs: 5000 }`. Both CLI and server must be running.
+
+**"expected instance of ContractMaintenanceAuthority"** on deploy-preprod — you hit the WASM-duplication trap. Re-copy managed artifacts per [deploy-preprod/README.md](deploy-preprod/README.md) step 2.
+
+## Layout
+
 ```
-Indexer:      http://127.0.0.1:8088/api/v3/graphql
-Node:         http://127.0.0.1:9944
-Proof server: http://127.0.0.1:6300
-```
-
-### Preprod (Frontend)
-```
-Indexer:      https://indexer.preprod.midnight.network/api/v4/graphql
-Node:         wss://rpc.preprod.midnight.network
-Proof server: http://localhost:6300  (run locally via docker)
+ghost-midnight/
+├── ghost-cli/         # mnemonic CLI wallet (SDK v1)
+├── ghost-server/      # intent matcher (Hono, JSON store)
+├── ghost-contract/    # Compact contract (not yet wired)
+├── deploy-preprod/    # preprod deploy (SDK v4)
+├── client/            # Next.js dashboard shell
+└── docs/              # protocol + architecture notes
 ```
 
 ## License

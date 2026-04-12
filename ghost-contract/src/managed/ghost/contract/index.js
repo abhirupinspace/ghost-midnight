@@ -1,5 +1,5 @@
 import * as __compactRuntime from '@midnight-ntwrk/compact-runtime';
-__compactRuntime.checkRuntimeVersion('0.14.0');
+__compactRuntime.checkRuntimeVersion('0.15.0');
 
 const _descriptor_0 = new __compactRuntime.CompactTypeUnsignedInteger(255n, 1);
 
@@ -571,6 +571,17 @@ export class Contract {
       }
     };
     this.impureCircuits = {
+      deposit: this.circuits.deposit,
+      withdraw: this.circuits.withdraw,
+      submit_lend: this.circuits.submit_lend,
+      submit_borrow: this.circuits.submit_borrow,
+      reveal_lend: this.circuits.reveal_lend,
+      reveal_borrow: this.circuits.reveal_borrow,
+      settle: this.circuits.settle,
+      repay: this.circuits.repay,
+      advance_phase: this.circuits.advance_phase
+    };
+    this.provableCircuits = {
       deposit: this.circuits.deposit,
       withdraw: this.circuits.withdraw,
       submit_lend: this.circuits.submit_lend,
@@ -1185,23 +1196,23 @@ export class Contract {
                                                                                                                 result: undefined } }]).value),
                                           0n),
                             'not in bidding phase');
-    __compactRuntime.assert(_descriptor_3.fromValue(__compactRuntime.queryLedgerState(context,
-                                                                                      partialProofData,
-                                                                                      [
-                                                                                       { dup: { n: 0 } },
-                                                                                       { idx: { cached: false,
-                                                                                                pushPath: false,
-                                                                                                path: [
-                                                                                                       { tag: 'value',
-                                                                                                         value: { value: _descriptor_0.toValue(1n),
-                                                                                                                  alignment: _descriptor_0.alignment() } },
-                                                                                                       { tag: 'value',
-                                                                                                         value: { value: _descriptor_0.toValue(7n),
-                                                                                                                  alignment: _descriptor_0.alignment() } }] } },
-                                                                                       { popeq: { cached: false,
-                                                                                                  result: undefined } }]).value)
-                            <
-                            8n,
+    let t_0;
+    __compactRuntime.assert((t_0 = _descriptor_3.fromValue(__compactRuntime.queryLedgerState(context,
+                                                                                             partialProofData,
+                                                                                             [
+                                                                                              { dup: { n: 0 } },
+                                                                                              { idx: { cached: false,
+                                                                                                       pushPath: false,
+                                                                                                       path: [
+                                                                                                              { tag: 'value',
+                                                                                                                value: { value: _descriptor_0.toValue(1n),
+                                                                                                                         alignment: _descriptor_0.alignment() } },
+                                                                                                              { tag: 'value',
+                                                                                                                value: { value: _descriptor_0.toValue(7n),
+                                                                                                                         alignment: _descriptor_0.alignment() } }] } },
+                                                                                              { popeq: { cached: false,
+                                                                                                         result: undefined } }]).value),
+                             t_0 < 8n),
                             'max lend bids reached');
     const dc_0 = commitment_0;
     const tmp_0 = _descriptor_3.fromValue(__compactRuntime.queryLedgerState(context,
@@ -1298,23 +1309,23 @@ export class Contract {
                                                                                                                 result: undefined } }]).value),
                                           0n),
                             'not in bidding phase');
-    __compactRuntime.assert(_descriptor_3.fromValue(__compactRuntime.queryLedgerState(context,
-                                                                                      partialProofData,
-                                                                                      [
-                                                                                       { dup: { n: 0 } },
-                                                                                       { idx: { cached: false,
-                                                                                                pushPath: false,
-                                                                                                path: [
-                                                                                                       { tag: 'value',
-                                                                                                         value: { value: _descriptor_0.toValue(1n),
-                                                                                                                  alignment: _descriptor_0.alignment() } },
-                                                                                                       { tag: 'value',
-                                                                                                         value: { value: _descriptor_0.toValue(8n),
-                                                                                                                  alignment: _descriptor_0.alignment() } }] } },
-                                                                                       { popeq: { cached: false,
-                                                                                                  result: undefined } }]).value)
-                            <
-                            8n,
+    let t_0;
+    __compactRuntime.assert((t_0 = _descriptor_3.fromValue(__compactRuntime.queryLedgerState(context,
+                                                                                             partialProofData,
+                                                                                             [
+                                                                                              { dup: { n: 0 } },
+                                                                                              { idx: { cached: false,
+                                                                                                       pushPath: false,
+                                                                                                       path: [
+                                                                                                              { tag: 'value',
+                                                                                                                value: { value: _descriptor_0.toValue(1n),
+                                                                                                                         alignment: _descriptor_0.alignment() } },
+                                                                                                              { tag: 'value',
+                                                                                                                value: { value: _descriptor_0.toValue(8n),
+                                                                                                                         alignment: _descriptor_0.alignment() } }] } },
+                                                                                              { popeq: { cached: false,
+                                                                                                         result: undefined } }]).value),
+                             t_0 < 8n),
                             'max borrow bids reached');
     const dc_0 = commitment_0;
     const tmp_0 = _descriptor_3.fromValue(__compactRuntime.queryLedgerState(context,
@@ -1603,7 +1614,8 @@ export class Contract {
                                                                                                          alignment: _descriptor_1.alignment() } }] } },
                                                                               { popeq: { cached: false,
                                                                                          result: undefined } }]).value);
-    __compactRuntime.assert(dcollateral_0 * 100n >= damount_0 * 150n,
+    let t_0;
+    __compactRuntime.assert((t_0 = dcollateral_0 * 100n, t_0 >= damount_0 * 150n),
                             'undercollateralized');
     const bal_0 = _descriptor_4.fromValue(__compactRuntime.queryLedgerState(context,
                                                                             partialProofData,
