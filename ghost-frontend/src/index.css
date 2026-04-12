@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-ghost-950 text-white;
+  }
+
+  ::-webkit-scrollbar {
+    @apply w-1.5;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-ghost-900;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-ghost-700 rounded-full;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-surface border border-surface-border rounded-2xl p-6;
+  }
+  .card-hover {
+    @apply card transition-all duration-200 hover:border-phantom-green/30 hover:shadow-lg hover:shadow-phantom-glow;
+  }
+  .btn-primary {
+    @apply px-6 py-3 bg-phantom-green/90 text-ghost-950 font-semibold rounded-xl
+           transition-all duration-200 hover:bg-phantom-green hover:shadow-lg hover:shadow-phantom-glow
+           disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:shadow-none;
+  }
+  .btn-secondary {
+    @apply px-6 py-3 bg-surface-lighter text-white font-medium rounded-xl border border-surface-border
+           transition-all duration-200 hover:border-phantom-green/40
+           disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .btn-danger {
+    @apply px-6 py-3 bg-phantom-red/20 text-phantom-red font-medium rounded-xl border border-phantom-red/30
+           transition-all duration-200 hover:bg-phantom-red/30
+           disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .input-field {
+    @apply w-full px-4 py-3 bg-ghost-900 border border-surface-border rounded-xl text-white
+           placeholder-ghost-500 focus:outline-none focus:border-phantom-green/50 focus:ring-1 focus:ring-phantom-green/20
+           transition-all duration-200;
+  }
+  .label {
+    @apply text-sm font-medium text-ghost-300 mb-1.5 block;
+  }
+  .phase-badge {
+    @apply px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider;
+  }
+}
